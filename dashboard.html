@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Dashboard IPS</title>
+<style>
+  body { font-family: -apple-system, Arial, sans-serif; background: #f5f4f0; margin: 0; padding: 2rem; color: #222; }
+  .container { max-width: 900px; margin: 0 auto; }
+  .row { display: flex; gap: 8px; margin-bottom: 1rem; flex-wrap: wrap; }
+  input { flex: 1; min-width: 240px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; }
+  button { padding: 8px 16px; border: 1px solid #888; border-radius: 6px; background: #fff; cursor: pointer; font-size: 14px; }
+  button:hover { background: #eee; }
+  .status { font-size: 13px; color: #666; margin-bottom: 1rem; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid #ccc; margin-bottom: 1.5rem; }
+  .tabBtn { border: none; background: none; padding: 10px 16px; cursor: pointer; font-size: 14px; border-bottom: 2px solid transparent; }
+  .tabBtn.active { border-bottom: 2px solid #185FA5; font-weight: 600; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 1.5rem; }
+  .card { background: #fff; border-radius: 8px; padding: 1rem; border: 1px solid #e0e0e0; }
+  .card p.label { font-size: 13px; color: #666; margin: 0 0 4px; }
+  .card p.value { font-size: 22px; font-weight: 600; margin: 0; }
+  .alert { background: #fde8e8; border-radius: 8px; padding: 0.75rem 1rem; font-size: 13px; color: #a32d2d; margin-bottom: 1rem; }
+  canvas { max-width: 100%; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 1rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h2>Dashboard IPS — PROMEV</h2>
+  <div class="row">
+    <input id="csvUrl" placeholder="Cole aqui a URL CSV publicada da aba CALCULOS" value="https://docs.google.com/spreadsheets/d/e/2PACX-1vT2O_rSwO3GE1Uao3GcqVmCV5zeSHsd7pYOudZlQUiibLFzsydLkVEhWUnpraoMyksigLnmOuxDEA2g/pub?gid=411484321&single=true&output=csv" />
+    <button id="loadBtn">Carregar planilha</button>
+  </div>
+  <div class="status" id="status"></div>
+
+  <div class="tabs">
+    <button class="tabBtn active" data-tab="paciente">Paciente</button>
+    <button class="tabBtn" data-tab="medico">Médico</button>
+    <button class="tabBtn" data-tab="rede">Rede</button>
+  </div>
+
+  <div id="panel-paciente"></div>
+  <div id="panel-medico" style="display:none"></div>
+  <div id="panel-rede" style="display:none"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+let ROWS = [];
+let charts = {};
+
+function parseCSVLine(line){
+  const cells = [];
+  let cur = '';
+  let inQuotes = false;
+  for(let i=0;i<line.length;i++){
+    const ch = line[i];
+    if(inQuotes){
+      if(ch === '"'){
+        if(line[i+1] === '"'){ cur += '"'; i++; }
+        else { inQuotes = false; }
+      } else { cur += ch; }
+    } else {
+      if(ch === '"'){ inQuotes = true; }
+      else if(ch === ','){ cells.push(cur); cur=''; }
+      else { cur += ch; }
+    }
+  }
+  cells.push(cur);
+  return cells;
+}
+
+function parseCSV(text){
+  const lines = text.replace(/\r/g,'').split('\n').filter(l => l.trim().length>0);
+  const header = parseCSVLine(lines[0]).map(h => h.trim());
+  const rows = lines.slice(1).map(line => {
+    const cells = parseCSVLine(line);
+    const obj = {};
+    header.forEach((h,i) => obj[h] = cells[i] !== undefined ? cells[i].trim() : '');
+    return obj;
+  });
+  return { header, rows };
+}
+
+function num(v){
+  if(v === undefined || v === null || v === '') return 0;
+  const normalized = String(v).replace(',', '.');
+  const n = parseFloat(normalized);
+  return isNaN(n) ? 0 : Math.round(n*10)/10;
+}
+
+document.getElementById('loadBtn').addEventListener('click', async () => {
+  const url = document.getElementById('csvUrl').value.trim();
+  const statusEl = document.getElementById('status');
+  if(!url){ statusEl.textContent = 'Cole a URL CSV publicada.'; return; }
+  statusEl.textContent = 'Carregando...';
+  try{
+    const res = await fetch(url);
+    const text = await res.text();
+    const parsed = parseCSV(text);
+    ROWS = parsed.rows.filter(r => r['Nome']);
+    statusEl.textContent = ROWS.length + ' respostas carregadas.';
+    renderPaciente();
+    renderMedico();
+    renderRede();
+  }catch(e){
+    statusEl.textContent = 'Erro ao carregar: ' + e.message;
+  }
+});
+
+document.querySelectorAll('.tabBtn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tabBtn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    ['paciente','medico','rede'].forEach(t => {
+      document.getElementById('panel-'+t).style.display = (t === btn.dataset.tab) ? 'block' : 'none';
+    });
+  });
+});
+
+function destroyChart(id){ if(charts[id]){ charts[id].destroy(); delete charts[id]; } }
+
+function renderPaciente(){
+  const el = document.getElementById('panel-paciente');
+  if(ROWS.length === 0){ el.innerHTML = '<p>Carregue a planilha para ver os dados do paciente.</p>'; return; }
+  const ultimo = ROWS[ROWS.length-1];
+  el.innerHTML =
+    '<div class="cards">' +
+    '<div class="card"><p class="label">Perfil atual</p><p class="value">'+(ultimo['Perfil']||'-')+'</p></div>' +
+    '<div class="card"><p class="label">Momento</p><p class="value">'+(ultimo['Momento']||'-')+'</p></div>' +
+    '<div class="card"><p class="label">IIS</p><p class="value">'+num(ultimo['IIS'])+'</p></div>' +
+    '</div>' +
+    '<div style="position:relative;height:280px;"><canvas id="chartPaciente"></canvas></div>';
+  destroyChart('chartPaciente');
+  charts['chartPaciente'] = new Chart(document.getElementById('chartPaciente'), {
+    type:'line',
+    data:{ labels: ROWS.map(r=>r['Momento']+' · '+r['Nome']), datasets:[{ label:'IIS', data: ROWS.map(r=>num(r['IIS'])), borderColor:'#185FA5', backgroundColor:'#185FA5' }]},
+    options:{ responsive:true, maintainAspectRatio:false }
+  });
+}
+
+function renderMedico(){
+  const el = document.getElementById('panel-medico');
+  if(ROWS.length === 0){ el.innerHTML = '<p>Carregue a planilha para ver dados clínicos.</p>'; return; }
+  const ultimo = ROWS[ROWS.length-1];
+  const campos = ['MAIA_Total','FFMQ_Total','GSES_Total','IPS_Total','IIS'];
+  el.innerHTML =
+    '<div class="cards">' +
+    campos.map(c => '<div class="card"><p class="label">'+c+'</p><p class="value">'+num(ultimo[c])+'</p></div>').join('') +
+    '</div>' +
+    (ultimo['Alertas'] ? '<div class="alert">'+ultimo['Alertas']+'</div>' : '') +
+    '<div style="position:relative;height:300px;"><canvas id="chartMedico"></canvas></div>' +
+    '<table><tr><th>Nome</th><th>Momento</th><th>MAIA</th><th>FFMQ</th><th>GSES</th><th>IPS</th><th>IIS</th><th>Perfil</th></tr>' +
+    ROWS.map(r => '<tr><td>'+r['Nome']+'</td><td>'+r['Momento']+'</td><td>'+num(r['MAIA_Total'])+'</td><td>'+num(r['FFMQ_Total'])+'</td><td>'+num(r['GSES_Total'])+'</td><td>'+num(r['IPS_Total'])+'</td><td>'+num(r['IIS'])+'</td><td>'+r['Perfil']+'</td></tr>').join('') +
+    '</table>';
+  destroyChart('chartMedico');
+  charts['chartMedico'] = new Chart(document.getElementById('chartMedico'), {
+    type:'bar',
+    data:{ labels: ROWS.map(r=>r['Momento']+' · '+r['Nome']), datasets: campos.map((c,i)=>({label:c, data: ROWS.map(r=>num(r[c])), backgroundColor: ['#378ADD','#1D9E75','#D85A30','#D4537E','#BA7517'][i]})) },
+    options:{ responsive:true, maintainAspectRatio:false }
+  });
+}
+
+function renderRede(){
+  const el = document.getElementById('panel-rede');
+  if(ROWS.length === 0){ el.innerHTML = '<p>Carregue a planilha para ver o agregado da rede.</p>'; return; }
+  const perfis = {};
+  ROWS.forEach(r => { const p = r['Perfil']||'Não informado'; perfis[p] = (perfis[p]||0)+1; });
+  el.innerHTML =
+    '<div class="cards">' +
+    '<div class="card"><p class="label">Total de registros</p><p class="value">'+ROWS.length+'</p></div>' +
+    '<div class="card"><p class="label">Pacientes únicos</p><p class="value">'+new Set(ROWS.map(r=>r['Nome'])).size+'</p></div>' +
+    '</div>' +
+    '<div style="position:relative;height:280px;"><canvas id="chartRede"></canvas></div>';
+  destroyChart('chartRede');
+  charts['chartRede'] = new Chart(document.getElementById('chartRede'), {
+    type:'pie',
+    data:{ labels: Object.keys(perfis), datasets:[{ data: Object.values(perfis), backgroundColor:['#378ADD','#1D9E75','#D85A30','#D4537E','#BA7517'] }]},
+    options:{ responsive:true, maintainAspectRatio:false }
+  });
+}
+</script>
+</body>
+</html>
