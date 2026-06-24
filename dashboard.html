@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -28,7 +29,7 @@
 <div class="container">
   <h2>Dashboard IPS — PROMEV</h2>
   <div class="row">
-    <input id="csvUrl" placeholder="Cole aqui a URL CSV publicada da aba CALCULOS" value="https://docs.google.com/spreadsheets/d/e/2PACX-1vT2O_rSwO3GE1Uao3GcqVmCV5zeSHsd7pYOudZlQUiibLFzsydLkVEhWUnpraoMyksigLnmOuxDEA2g/pub?gid=411484321&single=true&output=csv" />
+    <input id="csvUrl" placeholder="Cole aqui a URL CSV publicada da aba CALCULOS" />
     <button id="loadBtn">Carregar planilha</button>
   </div>
   <div class="status" id="status"></div>
@@ -89,7 +90,12 @@ function num(v){
   return isNaN(n) ? 0 : Math.round(n*10)/10;
 }
 
-document.getElementById('loadBtn').addEventListener('click', async () => {
+const savedUrl = localStorage.getItem('promevIpsCsvUrl');
+if(savedUrl){ document.getElementById('csvUrl').value = savedUrl; }
+
+document.getElementById('loadBtn').addEventListener('click', () => carregarPlanilha());
+
+async function carregarPlanilha(){
   const url = document.getElementById('csvUrl').value.trim();
   const statusEl = document.getElementById('status');
   if(!url){ statusEl.textContent = 'Cole a URL CSV publicada.'; return; }
@@ -100,13 +106,16 @@ document.getElementById('loadBtn').addEventListener('click', async () => {
     const parsed = parseCSV(text);
     ROWS = parsed.rows.filter(r => r['Nome']);
     statusEl.textContent = ROWS.length + ' respostas carregadas.';
+    localStorage.setItem('promevIpsCsvUrl', url);
     renderPaciente();
     renderMedico();
     renderRede();
   }catch(e){
     statusEl.textContent = 'Erro ao carregar: ' + e.message;
   }
-});
+}
+
+if(savedUrl){ carregarPlanilha(); }
 
 document.querySelectorAll('.tabBtn').forEach(btn => {
   btn.addEventListener('click', () => {
